@@ -78,12 +78,19 @@ class InMemoryKnowledgeIndex:
     ) -> EvidenceBundle:
         if top_k < 1:
             raise ValueError("top_k must be positive")
+        if required_capability == "regulatory_product_status" and jurisdiction is None:
+            return EvidenceBundle.abstain(
+                query,
+                "required_jurisdiction_not_established",
+                required_capability=required_capability,
+            )
         query_terms = _terms(query)
         if not query_terms:
             return EvidenceBundle.abstain(
                 query,
                 "question_has_no_searchable_terms",
                 required_capability=required_capability,
+                required_jurisdiction=jurisdiction,
             )
 
         candidates: list[EvidencePassage] = []
@@ -92,8 +99,8 @@ class InMemoryKnowledgeIndex:
                 chunk.last_verification_date is None
                 or chunk.last_verification_date < self.verification_cutoff
                 or not self._source_can_index(chunk.source_id)
-                or not self._jurisdiction_matches(chunk.source_id, jurisdiction)
-                or not self._capability_matches(chunk, required_capability)
+                or not self._chunk_jurisdiction_matches(chunk, jurisdiction)
+                or not self._capability_matches(chunk, required_capability, jurisdiction)
             ):
                 continue
             match_count = len(query_terms & _terms(chunk.text))
@@ -111,6 +118,7 @@ class InMemoryKnowledgeIndex:
                 query,
                 "no_relevant_approved_evidence",
                 required_capability=required_capability,
+                required_jurisdiction=jurisdiction,
             )
         if _has_conflict(selected):
             return EvidenceBundle(
@@ -119,12 +127,14 @@ class InMemoryKnowledgeIndex:
                 passages=selected,
                 abstention_reason="approved_sources_conflict",
                 required_capability=required_capability,
+                required_jurisdiction=jurisdiction,
             )
         return EvidenceBundle(
             query=query,
             status="sufficient",
             passages=selected,
             required_capability=required_capability,
+            required_jurisdiction=jurisdiction,
         )
 
     def rollback_release(self, provenance: ReleaseProvenance) -> int:
@@ -177,24 +187,28 @@ class InMemoryKnowledgeIndex:
         self,
         chunk: KnowledgeChunk,
         required_capability: SourceCapability | None,
+        jurisdiction: str | None,
     ) -> bool:
         if required_capability is None:
             return True
         if chunk.source_id is None or self.registry.source_registry is None:
             return False
-        if chunk.source_capability not in (None, required_capability):
+        if chunk.source_capability != required_capability:
             return False
         try:
             return self.registry.source_registry.supports_capability(
                 chunk.source_id,
                 required_capability,
+                jurisdiction=jurisdiction,
             )
         except SourceRegistryError:
             return False
 
     def _jurisdiction_matches(self, source_id: str | None, jurisdiction: str | None) -> bool:
-        if jurisdiction is None or source_id is None:
+        if jurisdiction is None:
             return True
+        if source_id is None:
+            return False
         source = self._source(source_id)
         if source is None:
             return False
@@ -202,9 +216,19 @@ class InMemoryKnowledgeIndex:
         return requested in {
             source.jurisdiction.strip().lower(),
             source.applicable_market.strip().lower(),
-            "international",
-            "global",
         }
+
+    def _chunk_jurisdiction_matches(
+        self, chunk: KnowledgeChunk, jurisdiction: str | None
+    ) -> bool:
+        if not self._jurisdiction_matches(chunk.source_id, jurisdiction):
+            return False
+        if jurisdiction is None or chunk.release_provenance is None:
+            return True
+        return (
+            chunk.release_provenance.jurisdiction.strip().casefold()
+            == jurisdiction.strip().casefold()
+        )
 
     def _assert_source_indexing_allowed(self, source_id: str | None) -> None:
         if source_id is None:

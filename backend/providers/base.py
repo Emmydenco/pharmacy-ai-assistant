@@ -128,7 +128,15 @@ def _validate_provider_result(
     if not isinstance(result.simulated, bool):
         raise ProviderResultValidationError("The provider returned invalid simulation metadata")
 
-    answer = result.answer or StructuredAnswer(conversational_text=result.text.strip())
+    answer = result.answer
+    if not isinstance(answer, StructuredAnswer):
+        raise ProviderResultValidationError(
+            "The provider must return an explicit structured answer"
+        )
+    if not isinstance(answer.conversational_text, str):
+        raise ProviderResultValidationError(
+            "The provider returned malformed structured answer text"
+        )
     if answer.conversational_text.strip() != result.text.strip():
         raise ProviderResultValidationError("Answer text and structured text do not match")
     try:
@@ -143,7 +151,7 @@ def _validate_provider_result(
     except (AnswerValidationError, EvidenceValidationError) as exc:
         raise ProviderResultValidationError("Generated answer failed validation") from exc
     return ProviderResult(
-        text=answer.conversational_text.strip(),
+        text=" ".join(claim.text.strip() for claim in answer.claims),
         simulated=result.simulated,
         source=result.source,
         answer=answer,

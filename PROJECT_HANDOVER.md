@@ -282,6 +282,10 @@ Restrictions:
 
 The milestone must preserve all existing safety and security controls.
 
+### 11 November 2026 implementation note
+
+Milestone 3G.1 runtime capability routing and evidence checks, release-scope consistency checks, and synthetic regression tests have since been added in the local source tree. The implementation has not been verified: Python/pytest could not be launched in the current environment, and Git status/diff could not be run because Git is unavailable. Treat 3G.1 as in progress until verification succeeds. No NHS dm+d or other external dataset was retrieved or ingested.
+
 ---
 
 ## 8. Important Outstanding Work

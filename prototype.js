@@ -55,8 +55,8 @@ function responseMeta(data) {
   if (data.category === 'emergency') return 'EMERGENCY GUIDANCE · NO MODEL REQUEST MADE';
   if (data.category === 'pharmacist') return 'PHARMACIST REVIEW NEEDED · NO MODEL REQUEST MADE';
   if (data.category === 'out_of_scope') return 'OUTSIDE PROTOTYPE SCOPE · NO MODEL REQUEST MADE';
-  if (data.simulated) return 'SIMULATED RESPONSE · NO SOURCE LOOKUP';
-  return data.source?.label || 'HOSTED RESPONSE · NO SOURCE LOOKUP IN MILESTONE 1';
+  if (data.simulated) return 'SIMULATED RESPONSE · SOURCE GROUNDED';
+  return data.source?.label || 'HOSTED RESPONSE · SOURCE GROUNDED';
 }
 
 function responseState(data) {

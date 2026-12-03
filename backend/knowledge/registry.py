@@ -57,6 +57,11 @@ class DocumentRegistry:
                     self.source_registry.assert_capability_allowed(
                         metadata.source_id,
                         metadata.source_capability,
+                        jurisdiction=(
+                            metadata.release_provenance.jurisdiction
+                            if metadata.release_provenance is not None
+                            else None
+                        ),
                     )
                 except SourceRegistryError as exc:
                     raise RegistryError(

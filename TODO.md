@@ -2,6 +2,8 @@
 
 ## Milestone 3G.1 — Knowledge governance hardening for release-scoped provenance and source capabilities
 
+**Status (11 November 2026):** runtime capability enforcement and synthetic regression cases have been added. Verification remains pending because Python/pytest and Git executables are unavailable in the current environment. Do not treat this milestone as complete until tests, compilation, and diff review succeed.
+
 - [ ] **Typed source capabilities and independent evidence enforcement**
   - Support `terminology_product_identity`, `clinical_medication_evidence`, `regulatory_product_status`, `professional_practice_guidance`, and `public_health_policy` as explicit machine-enforceable capabilities.
   - Each source must declare its evidence capabilities without treating a capability declaration as universal authority; existing authority, jurisdiction, permissions, and approval controls remain active.

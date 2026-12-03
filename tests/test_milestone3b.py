@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import backend.main as main
+from backend.answers import AnswerClaim, StructuredAnswer
 from backend.knowledge.models import (
     ApprovalChecklist,
     Citation,
@@ -340,11 +341,27 @@ def test_provider_receives_evidence_only_after_retrieval(monkeypatch):
         async def generate(self, message, history, evidence):
             captured["message"] = message
             captured["evidence"] = evidence
-            return ProviderResult(text="grounded synthetic response", simulated=True)
+            passage = evidence.passages[0]
+            text = passage.chunk.text
+            answer = StructuredAnswer(
+                conversational_text=text,
+                claims=(
+                    AnswerClaim(
+                        claim_id="synthetic-grounded-claim",
+                        text=text,
+                        evidence_passage_ids=(passage.chunk.chunk_id,),
+                        citations=(passage.citation,),
+                    ),
+                ),
+            )
+            return ProviderResult(text=text, simulated=True, answer=answer)
 
     monkeypatch.setattr(main, "build_provider", lambda settings: StubProvider())
     response = client.post("/api/chat", json={"message": "What information is listed on a label?"})
     payload = response.json()
     assert payload["status"] == "ok"
-    assert payload["message"] == "grounded synthetic response"
+    assert payload["message"] == (
+        "[SIMULATED MOCK RESPONSE] "
+        + captured["evidence"].passages[0].chunk.text
+    )
     assert captured["evidence"].is_sufficient is True

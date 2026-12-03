@@ -183,9 +183,13 @@ async def chat(request: ChatRequest) -> ChatResponse:
             disclaimer=DISCLAIMER,
         )
 
+    displayed_message = result.text
+    if settings.provider_mode == "mock" and result.simulated:
+        displayed_message = f"[SIMULATED MOCK RESPONSE] {result.text}"
+
     return ChatResponse(
         status="ok",
-        message=result.text,
+        message=displayed_message,
         category="allowed",
         simulated=result.simulated,
         provider=settings.provider_mode,

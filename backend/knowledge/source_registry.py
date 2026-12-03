@@ -7,6 +7,14 @@ from datetime import date
 from backend.knowledge.models import SourceCapability, SourceRecord
 
 
+def _normalize_jurisdiction(value: str) -> str:
+    return " ".join(value.casefold().replace("_", " ").split())
+
+
+def _normalize_authority(value: str) -> str:
+    return "_".join(value.casefold().replace("-", " ").split())
+
+
 class SourceRegistryError(ValueError):
     """Base error for source registry operations."""
 
@@ -180,11 +188,31 @@ class SourceRegistry:
         capability: SourceCapability,
         *,
         as_of: date | None = None,
+        jurisdiction: str | None = None,
     ) -> bool:
-        """Return true only for an approved source that explicitly declares the capability."""
+        """Check current approval, declared capability, and any requested authority scope."""
 
         source = self.get(source_id)
-        return source.can_index(as_of=as_of) and source.supports_capability(capability)
+        if not source.can_index(as_of=as_of) or not source.supports_capability(capability):
+            return False
+        if jurisdiction is None:
+            return True
+        requested = _normalize_jurisdiction(jurisdiction)
+        if requested not in {
+            _normalize_jurisdiction(source.jurisdiction),
+            _normalize_jurisdiction(source.applicable_market),
+        }:
+            return False
+        authority_tag = {
+            "regulatory_product_status": "regulatory_product_status",
+            "clinical_medication_evidence": "clinical_medication_evidence",
+            "terminology_product_identity": "terminology_product_identity",
+            "professional_practice_guidance": "professional_practice_guidance",
+            "public_health_policy": "public_health_policy",
+        }.get(capability)
+        if authority_tag is None:
+            return False
+        return any(_normalize_authority(item) == authority_tag for item in source.authoritative_for)
 
     def assert_capability_allowed(
         self,
@@ -192,10 +220,13 @@ class SourceRegistry:
         capability: SourceCapability,
         *,
         as_of: date | None = None,
+        jurisdiction: str | None = None,
     ) -> None:
-        if not self.supports_capability(source_id, capability, as_of=as_of):
+        if not self.supports_capability(
+            source_id, capability, as_of=as_of, jurisdiction=jurisdiction
+        ):
             raise SourceTransitionError(
-                f"Source is not approved for evidence capability: {capability}"
+                f"Source is not approved for evidence capability and jurisdiction: {capability}"
             )
 
     def metadata_conflicts(self) -> tuple[tuple[str, str], ...]:

@@ -1,6 +1,7 @@
 """Synthetic-only fixtures; never loaded by the application runtime."""
 
 from datetime import date
+from datetime import timedelta
 
 from backend.knowledge.models import (
     ApprovalChecklist,
@@ -12,11 +13,15 @@ from backend.knowledge.models import (
     EvidenceBundle,
     EvidencePassage,
     KnowledgeChunk,
+    SourcePermissions,
+    SourceRecord,
+    SourceCapability,
 )
 from backend.knowledge.processing import DocumentProcessor
 from backend.knowledge.registry import DocumentRegistry
 from backend.knowledge.retrieval import InMemoryKnowledgeIndex
 from backend.knowledge.service import KnowledgeService
+from backend.knowledge.source_registry import SourceRegistry
 
 
 def synthetic_evidence() -> EvidenceBundle:
@@ -65,7 +70,50 @@ def synthetic_evidence() -> EvidenceBundle:
     )
 
 
-def synthetic_service() -> KnowledgeService:
+def synthetic_service(
+    *,
+    capability: SourceCapability = "clinical_medication_evidence",
+    jurisdiction: str = "Nigeria",
+    applicable_market: str | None = None,
+    authoritative_for: tuple[str, ...] | None = None,
+) -> KnowledgeService:
+    source_registry = SourceRegistry()
+    source_registry.register(
+        SourceRecord(
+            source_id="synthetic-label-source",
+            source_name="Synthetic Label Source",
+            publisher="Synthetic Test Publisher",
+            official_url="synthetic://label-source",
+            source_category="synthetic_patient_information",
+            jurisdiction=jurisdiction,
+            applicable_market=applicable_market or jurisdiction,
+            scope_classification="national",
+            authoritative_for=authoritative_for or (
+                capability,
+                "synthetic test fixture",
+            ),
+            authority_limitations=("Synthetic test fixture only",),
+            authority_level="primary",
+            permissions=SourcePermissions(
+                public_accessibility="confirmed_permitted",
+                linking="confirmed_permitted",
+                downloading="confirmed_permitted",
+                extraction="confirmed_permitted",
+                internal_indexing="confirmed_permitted",
+                reproduction="confirmed_permitted",
+            ),
+            last_verification_date=date.today(),
+            next_review_date=date.today() + timedelta(days=365),
+            evidence_capabilities=(capability,),
+        )
+    )
+    source_registry.submit_for_review("synthetic-label-source")
+    source_registry.approve_for_linking(
+        "synthetic-label-source", reviewer="Synthetic Reviewer"
+    )
+    source_registry.approve_for_indexing(
+        "synthetic-label-source", reviewer="Synthetic Reviewer"
+    )
     metadata = DocumentMetadata(
         document_id="synthetic-label-fixture",
         title="Synthetic Label Information Fixture",
@@ -77,8 +125,10 @@ def synthetic_service() -> KnowledgeService:
         reviewer="Synthetic Reviewer",
         licensing_status="test-only",
         last_verification_date=date(2026, 1, 3),
+        source_id="synthetic-label-source",
+        source_capability=capability,
     )
-    registry = DocumentRegistry()
+    registry = DocumentRegistry(source_registry=source_registry)
     registry.register(metadata)
     registry.approve(
         metadata.document_id,

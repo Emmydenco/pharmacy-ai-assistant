@@ -7,7 +7,15 @@ from fastapi.testclient import TestClient
 
 import backend.main as main
 import backend.providers.cloudflare as cloudflare
-from backend.knowledge.models import Citation, DocumentPackage, EvidencePassage
+from backend.knowledge.models import (
+    ApprovalChecklist,
+    Citation,
+    DocumentMetadata,
+    DocumentPage,
+    DocumentPackage,
+    DocumentSection,
+    EvidencePassage,
+)
 from backend.knowledge.registry import DocumentRegistry
 from backend.knowledge.source_registry import SourceRegistry
 from backend.knowledge.processing import IngestionRejectedError
@@ -164,13 +172,53 @@ def test_explicit_conflict_group_abstains_without_treating_all_wording_as_confli
 
 
 def test_clinical_ingestion_mode_requires_source_id():
-    service = synthetic_service()
-    metadata = service.registry.get("synthetic-label-fixture", "test-1")
-    package = DocumentPackage(metadata=metadata, pages=())
+    registry = DocumentRegistry()
+    metadata = DocumentMetadata(
+        document_id="source-less-clinical-fixture",
+        title="Source-less Clinical Test Fixture",
+        publisher="Synthetic Test Publisher",
+        publication_date=date.today(),
+        version="test-1",
+        source_location="synthetic://source-less-clinical-fixture",
+        acquired_at=date.today(),
+        licensing_status="test-only",
+        last_verification_date=date.today(),
+        clinical_content=True,
+    )
+    registry.register(metadata)
+    approved = registry.approve(
+        metadata.document_id,
+        metadata.version,
+        ApprovalChecklist(
+            authenticity_verified=True,
+            publisher_verified=True,
+            relevance_assessed=True,
+            currency_assessed=True,
+            licensing_reviewed=True,
+            content_quality_reviewed=True,
+            pharmacist_approved=True,
+        ),
+        reviewer="Synthetic Reviewer",
+    )
+    package = DocumentPackage(
+        metadata=approved,
+        pages=(
+            DocumentPage(
+                page_number=1,
+                sections=(
+                    DocumentSection(
+                        heading="Synthetic clinical content",
+                        content="Synthetic content used only to exercise ingestion policy.",
+                        source_reference="synthetic://source-less-clinical-fixture#content",
+                    ),
+                ),
+            ),
+        ),
+    )
     from backend.knowledge.processing import DocumentProcessor
 
     with pytest.raises(IngestionRejectedError, match="requires a valid source_id"):
-        DocumentProcessor(service.registry, mode="clinical").process(package)
+        DocumentProcessor(registry, mode="clinical").process(package)
 
 
 def test_api_returns_safe_abstention_when_provider_validation_fails(monkeypatch):

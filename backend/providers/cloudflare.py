@@ -2,16 +2,18 @@
 
 The selected model's current documentation shows the account-qualified REST
 endpoint, Bearer authentication, a ``messages`` request, and a synchronous
-``result.response`` output. Streaming and structured output are intentionally
-not assumed here. See the official model page at
+``result.response`` output. The returned text must contain the application's
+structured claim format and is validated against retrieved evidence. See the official model page at
 https://developers.cloudflare.com/workers-ai/models/llama-3.2-3b-instruct/.
 """
 
+import json
 import re
 
 import httpx
 
 from backend.config import Settings
+from backend.answers import AnswerClaim, StructuredAnswer
 from backend.knowledge.models import EvidenceBundle
 from backend.knowledge.registry import DocumentRegistry
 from backend.knowledge.validation import validate_evidence_bundle
@@ -33,10 +35,64 @@ SYSTEM_INSTRUCTIONS = (
     "decision. If the question needs personal clinical judgement, tell the user to speak "
     "with a licensed pharmacist. Use only the approved evidence and source metadata supplied "
     "in the request. Do not invent citations or claim support beyond that evidence. Mention "
-    "uncertainty when it matters."
+    "uncertainty when it matters. Return only a JSON object with a 'claims' array. Each "
+    "claim must contain 'claim_id', 'text', 'evidence_passage_ids', and "
+    "'citation_passage_ids'. Use only passage IDs shown in the evidence. Conversational "
+    "answer text is formed from the validated claim text; do not add prose outside claims."
 )
 
 SAFE_ERROR_CODE = re.compile(r"^[0-9]{1,12}$")
+
+
+def _parse_structured_answer(text: str, evidence: EvidenceBundle) -> StructuredAnswer:
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError) as exc:
+        raise _provider_error(
+            "The hosted provider returned an unstructured or malformed answer.", "response"
+        ) from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("claims"), list):
+        raise _provider_error(
+            "The hosted provider returned an unstructured or malformed answer.", "response"
+        )
+
+    passage_by_id = {passage.chunk.chunk_id: passage for passage in evidence.passages}
+    claims: list[AnswerClaim] = []
+    for item in payload["claims"]:
+        if not isinstance(item, dict):
+            raise _provider_error("The hosted provider returned a malformed claim.", "response")
+        claim_id = item.get("claim_id")
+        claim_text = item.get("text")
+        evidence_ids = item.get("evidence_passage_ids")
+        citation_ids = item.get("citation_passage_ids")
+        if (
+            not isinstance(claim_id, str)
+            or not isinstance(claim_text, str)
+            or not isinstance(evidence_ids, list)
+            or not isinstance(citation_ids, list)
+            or any(not isinstance(value, str) for value in evidence_ids)
+            or any(not isinstance(value, str) for value in citation_ids)
+            or not citation_ids
+            or any(value not in passage_by_id for value in evidence_ids + citation_ids)
+        ):
+            raise _provider_error(
+                "The hosted provider returned invalid evidence or citation references.",
+                "response",
+            )
+        claims.append(
+            AnswerClaim(
+                claim_id=claim_id,
+                text=claim_text,
+                evidence_passage_ids=tuple(evidence_ids),
+                citations=tuple(passage_by_id[value].citation for value in citation_ids),
+            )
+        )
+    if not claims:
+        raise _provider_error(
+            "The hosted provider returned no evidence-backed claims.", "response"
+        )
+    conversational_text = " ".join(claim.text.strip() for claim in claims)
+    return StructuredAnswer(conversational_text=conversational_text, claims=tuple(claims))
 
 
 def _safe_error_code(payload: object) -> int | str | None:
@@ -205,4 +261,9 @@ class CloudflareProvider:
                 "response",
                 cloudflare_error_code=_safe_error_code(payload),
             )
-        return ProviderResult(text=text.strip(), simulated=False)
+        answer = _parse_structured_answer(text.strip(), evidence)
+        return ProviderResult(
+            text=answer.conversational_text,
+            simulated=False,
+            answer=answer,
+        )

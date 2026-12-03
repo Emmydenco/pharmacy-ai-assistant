@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 
 import httpx
@@ -21,6 +22,22 @@ from tests.helpers import synthetic_evidence, synthetic_service
 
 client = TestClient(app)
 TEST_EVIDENCE = synthetic_evidence()
+
+
+def structured_provider_text(evidence=TEST_EVIDENCE):
+    passage = evidence.passages[0]
+    return json.dumps(
+        {
+            "claims": [
+                {
+                    "claim_id": "synthetic-cloudflare-claim",
+                    "text": passage.chunk.text,
+                    "evidence_passage_ids": [passage.chunk.chunk_id],
+                    "citation_passage_ids": [passage.chunk.chunk_id],
+                }
+            ]
+        }
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +114,11 @@ def test_provider_settings_use_requested_names_and_safe_defaults(monkeypatch):
 
 def test_cloudflare_request_construction_and_auth(monkeypatch):
     configure_cloudflare(monkeypatch)
-    capture = CaptureClient(StubResponse({"success": True, "result": {"response": "General information."}}))
+    capture = CaptureClient(
+        StubResponse(
+            {"success": True, "result": {"response": structured_provider_text()}}
+        )
+    )
     monkeypatch.setattr(cloudflare.httpx, "AsyncClient", lambda timeout: capture)
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "9")
     monkeypatch.setenv("LLM_MAX_OUTPUT_TOKENS", "123")
@@ -110,7 +131,8 @@ def test_cloudflare_request_construction_and_auth(monkeypatch):
         )
     )
 
-    assert result.text == "General information."
+    assert result.text == TEST_EVIDENCE.passages[0].chunk.text
+    assert result.answer is not None and result.answer.claims
     assert result.simulated is False
     assert capture.endpoint == (
         "https://api.cloudflare.com/client/v4/accounts/"
@@ -132,14 +154,28 @@ def test_cloudflare_request_construction_and_auth(monkeypatch):
 
 def test_cloudflare_success_response_is_parsed(monkeypatch):
     configure_cloudflare(monkeypatch)
-    capture = CaptureClient(StubResponse({"success": True, "result": {"response": "  Answer  "}}))
+    capture = CaptureClient(
+        StubResponse(
+            {"success": True, "result": {"response": structured_provider_text()}}
+        )
+    )
     monkeypatch.setattr(cloudflare.httpx, "AsyncClient", lambda timeout: capture)
 
     result = asyncio.run(
         cloudflare.CloudflareProvider(get_settings()).generate("Question", [], TEST_EVIDENCE)
     )
-    assert result.text == "Answer"
+    assert result.text == TEST_EVIDENCE.passages[0].chunk.text
     assert result.simulated is False
+
+
+def test_cloudflare_unstructured_prose_is_rejected(monkeypatch):
+    configure_cloudflare(monkeypatch)
+    capture = CaptureClient(
+        StubResponse({"success": True, "result": {"response": "Unsafe medication prose."}})
+    )
+    monkeypatch.setattr(cloudflare.httpx, "AsyncClient", lambda timeout: capture)
+    with pytest.raises(ProviderError, match="unstructured"):
+        asyncio.run(cloudflare.CloudflareProvider(get_settings()).generate("Question", [], TEST_EVIDENCE))
 
 
 @pytest.mark.parametrize(

@@ -378,15 +378,22 @@ class ReleaseProvenance:
             raise ValueError("Release provenance requires approved files and fields")
         if len(set(self.manifest_file_ids)) != len(self.manifest_file_ids):
             raise ValueError("Manifest file identifiers must be unique")
+        if len(set(self.approved_file_ids)) != len(self.approved_file_ids):
+            raise ValueError("Approved file identifiers must be unique")
+        if len(set(self.approved_field_ids)) != len(self.approved_field_ids):
+            raise ValueError("Approved field identifiers must be unique")
 
     @property
-    def identity(self) -> tuple[str, str, int, str, str]:
+    def identity(self) -> tuple[str, str, int, str, int, date, str, str]:
         """Stable identity used by release-scoped rollback."""
 
         return (
             self.source_id,
-            self.release_number,
+            self.dataset_name,
             self.trud_item_number,
+            self.release_number,
+            self.release_week,
+            self.release_date,
             self.archive_filename,
             self.archive_sha256.lower(),
         )
@@ -427,6 +434,26 @@ class DocumentMetadata:
             raise ValueError("Document source capability must match release provenance")
         if self.scope_approval is None or not self.scope_approval.matches(provenance):
             raise ValueError("Document requires an exact matching release scope approval")
+        approved_scope_files = {
+            file.file_id
+            for file in self.scope_approval.files
+            if file.status == "approved"
+            and any(field.status == "approved" for field in file.fields)
+        }
+        approved_scope_fields = {
+            field.field_id
+            for file in self.scope_approval.files
+            if file.status == "approved"
+            for field in file.fields
+            if field.status == "approved"
+        }
+        if (
+            set(provenance.manifest_file_ids)
+            != {file.file_id for file in self.scope_approval.files}
+            or set(provenance.approved_file_ids) != approved_scope_files
+            or set(provenance.approved_field_ids) != approved_scope_fields
+        ):
+            raise ValueError("Release provenance approval lists do not match the scoped decisions")
         if self.source_file_id is not None and not self.source_field_ids:
             raise ValueError("A document file identity requires approved field identities")
         if (
@@ -559,6 +586,7 @@ class EvidenceBundle:
     passages: tuple[EvidencePassage, ...] = ()
     abstention_reason: str | None = None
     required_capability: SourceCapability | None = None
+    required_jurisdiction: str | None = None
 
     @property
     def is_sufficient(self) -> bool:
@@ -571,12 +599,14 @@ class EvidenceBundle:
         reason: str,
         *,
         required_capability: SourceCapability | None = None,
+        required_jurisdiction: str | None = None,
     ) -> "EvidenceBundle":
         return cls(
             query=query,
             status="insufficient",
             abstention_reason=reason,
             required_capability=required_capability,
+            required_jurisdiction=required_jurisdiction,
         )
 
     def prompt_context(self) -> str:
@@ -588,6 +618,8 @@ class EvidenceBundle:
         ]
         if self.required_capability:
             lines.append(f"Required evidence capability: {self.required_capability}")
+        if self.required_jurisdiction:
+            lines.append(f"Required evidence jurisdiction: {self.required_jurisdiction}")
         for index, passage in enumerate(self.passages, start=1):
             lines.append(f"Evidence {index}: {passage.chunk.text}")
             lines.append(f"Source {index}: {passage.citation.render()}")
