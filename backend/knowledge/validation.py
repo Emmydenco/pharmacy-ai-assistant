@@ -849,8 +849,8 @@ def _modifier_signature(value: str) -> dict[str, frozenset[str] | tuple[str, ...
         raise AnswerValidationError("A percentage concentration cannot be safely parsed")
     if any("\u2150" <= char <= "\u215e" and char not in _SUPPORTED_UNICODE_FRACTIONS for char in text):
         raise AnswerValidationError("A fractional administration value cannot be safely parsed")
-valid_comparison_tokens = {"<", ">", "<=", ">=", "\u2264", "\u2265"}
-operator_tokens = list(_COMPARISON_TOKEN_PATTERN.finditer(text))
+    valid_comparison_tokens = {"<", ">", "<=", ">=", "\u2264", "\u2265"}
+    operator_tokens = list(_COMPARISON_TOKEN_PATTERN.finditer(text))
     if any(token.group(0) not in valid_comparison_tokens for token in operator_tokens):
         raise AnswerValidationError("A numeric comparison cannot be safely parsed")
     if any(not text[left.end():right.start()].strip() for left, right in zip(operator_tokens, operator_tokens[1:])):
